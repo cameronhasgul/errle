@@ -21,7 +21,7 @@ save();
 let period = "today", day = 0, cur = null, tick = 0, editors = [], busy = false, local = false, ahead = 0;
 const briefs = {}; // what each problem says before you start it
 const id = (n, l) => n + "-" + l, now = () => RC.dayNumber() + ahead; // `ahead` corrects a wrong clock on this device
-const playedToday = n => Object.values(me.games).find(g => g.n === n && g.ranked);
+const tried = n => Object.values(me.games).some(g => g.n === n && (g.ranked || g.done)); // only a first try goes on the leaderboard
 
 // ---- talking to the server ----
 async function call(path, body) {
@@ -36,9 +36,9 @@ const sync = (g, s) => { Object.assign(g, s); g.at = Date.now() - s.used * 1000;
 const oops = e => e.code === 429 ? "Too many tries. Wait a minute." : e.code === 409 ? "Still working on the last one." : "Can't reach the server. Try again.";
 
 
-// ---- streak: one finished ranked game a day keeps it going ----
+// ---- streak: finishing the day's bug on its own day keeps it going ----
 function streak() {
-  const n = now(), on = new Set(Object.values(me.games).filter(g => g.ranked && g.done).map(g => g.n));
+  const n = now(), on = new Set(Object.values(me.games).filter(g => (g.live ?? g.ranked) && g.done).map(g => g.n));
   let cur = 0, d = on.has(n) ? n : n - 1; while (on.has(d)) { cur++; d--; }
   let best = 0, run = 0, last = 0; for (const x of [...on].sort((a, b) => a - b)) { run = x === last + 1 ? run + 1 : 1; last = x; best = Math.max(best, run); }
   return { on, cur, best };
@@ -106,7 +106,7 @@ async function play() {
     try { briefs[n] = await call("puzzle?day=" + n); } catch (e) { if (day !== n) return; $("title").textContent = e.code === 404 ? "Not out yet" : "Can't load this"; $("about").textContent = e.code === 404 ? "Come back on the day." : "Check your connection and reload."; return; }
     if (day === n && !$("play").hidden) play(); return;
   }
-  const p = brief, g = cur = me.games[id(n, me.lang)] || null, done = !!g?.done, ranked = g ? g.ranked : n === now() && !playedToday(n);
+  const p = brief, g = cur = me.games[id(n, me.lang)] || null, done = !!g?.done, ranked = g ? g.ranked : !tried(n);
   $("play").classList.toggle("solo", !g || done); $("report").hidden = done; $("gate").hidden = !!g;
   $("when").textContent = `No. ${n}, ${nice(n, { weekday: "long", day: "numeric", month: "long" })}${ranked ? "" : ". Practice"}`;
   $("title").textContent = p.title; $("report").classList.remove("wait"); $("about").textContent = p.about; $("alert").textContent = p.alert; $("want").innerHTML = p.want.map(x => `<li>${esc(x)}</li>`).join(""); const [who, job] = p.from.split(", "); $("from").textContent = `Reported by ${who} (${job}) at ${p.company}, ${/^[aeiou]/.test(p.kind) ? "an" : "a"} ${p.kind}.`; $("log").textContent = p.log;
@@ -176,8 +176,8 @@ function finishPanel(p) {
   const diff = (g.fixes || []).map(f => { const pad = Math.min(...[...f.was, ...f.is].filter(x => x.trim()).map(x => x.search(/\S/)));
     return `<div class="diff"><div class="f">${esc(f.file)}, line ${+f.line}</div>${f.was.map(x => `<div class="x">- ${esc(x.slice(pad))}</div>`).join("")}${f.is.map(x => `<div class="z">+ ${esc(x.slice(pad))}</div>`).join("")}</div>`; }).join("");
   $("done").innerHTML = `<p class="dim">No. ${g.n}, ${esc(p.title)}</p><h1 tabindex="-1">${g.won ? "Fixed. " + g.score + " points" : g.secs >= RC.LIMIT ? "Out of time" : "Not fixed"}</h1>
-    ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}${g.ranked ? "" : ". Practice, so it isn't on the leaderboard"}.</p>` : ""}
-    ${g.ranked && g.won && !me.name ? `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : ""}
+    ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}${g.ranked ? "" : ". Only your first try at a bug goes on the leaderboard"}.</p>` : ""}
+    ${g.ranked && g.won && !me.name ? `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : g.ranked && g.won ? `<p>You're on the leaderboard as ${esc(me.name)}.</p>` : ""}
     ${g.answer ? `<p class="why">${esc(g.answer)}</p>` : ""}${diff}
     <div class="row"><button class="${g.ranked && g.won && !me.name ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
     <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
@@ -185,13 +185,16 @@ function finishPanel(p) {
     <p class="dim" style="margin-top:10px">${k.cur ? k.cur + " day streak" + (k.best > k.cur ? ", best " + k.best : "") + ". " : ""}Next bug in ${untilNext()}.</p>
     <details id="mine"><summary>Your code and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
   menu("oLang", g.lang, l => { me.lang = l; save(); play(); scrollTo(0, 0); }, l => me.games[id(g.n, l)]?.done ? "done" : "");
-    if ($("nameForm")) $("nameForm").onsubmit = async e => {
+  // Solved before past bugs could be ranked: ask the server for a place.
+  if (g.won && !g.ranked && !g.asked && g.n <= 5) move("start", g).then(r => { g.asked = true; if (r.game.ranked) { sync(g, r.game); if (cur === g) finishPanel(p); } else save(); }).catch(() => {});
+  const toBoard = () => location.hash = g.n === now() ? "board" : "board-" + g.n;
+  if ($("nameForm")) $("nameForm").onsubmit = async e => {
     e.preventDefault(); const v = $("nick").value.trim().slice(0, 20); if (!v) return $("note").textContent = "Type a name first.";
     try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("note").textContent = oops(e); }
-    location.hash = "board";
+    toBoard();
   };
   if (local) $("again").onclick = async () => { try { await move("again", g); } catch (e) { return $("note").textContent = oops(e); } delete me.games[id(g.n, g.lang)]; save(); header(); play(); scrollTo(0, 0); };
-  $("toBoard").onclick = () => location.hash = "board";
+  $("toBoard").onclick = toBoard;
   $("share").onclick = async () => {
     const t = `Errle ${g.n}, ${RC.LANGS[g.lang]}\n${g.runs.map(x => x ? "🟩" : "🟥").join("") || "⬜"} ${g.won ? "fixed in " + mmss(g.secs) : "not solved"}` + (g.won ? `\n${g.score} points` : "") + (g.ranked && k.cur > 1 ? `, ${k.cur} day streak` : "") + "\n" + location.origin;
     try { await navigator.clipboard.writeText(t); $("note").textContent = "Copied."; } catch { $("note").textContent = t; }
@@ -199,27 +202,29 @@ function finishPanel(p) {
 }
 
 // ---- leaderboard ----
-let ask = 0;
+let ask = 0, boardDay = 0; // boardDay: an older bug whose board was opened from its results
 async function board() {
-  menu("bLang", me.lang, k => { me.lang = k; save(); board(); }); picker("bPer", [["today", "Today"], ["week", "This week"]], period, k => { period = k; board(); });
-  const mine = ++ask, d = period === "today"; let rows = [], you = null, note = "", failed = false;
-  try { const r = await call(`scores?lang=${me.lang}&period=${period}`); rows = r.rows; you = r.you; note = r.total > 50 ? r.total + " players" : ""; } catch { failed = true; }
+  picker("bPer", [["today", "Today"], ...(boardDay ? [["past", "No. " + boardDay]] : []), ["week", "This week"]], period, k => { period = k; board(); });
+  const mine = ++ask, d = period !== "week"; let rows = [], you = null, note = "", failed = false;
+  try { const r = await call("scores?" + (d ? "day=" + (period === "past" ? boardDay : now()) : "period=week")); rows = r.rows; you = r.you; note = r.total > 50 ? r.total + " players" : ""; } catch { failed = true; }
   if (mine !== ask) return;
   if (you && !rows.some(r => r.me)) rows = [...rows, you];
   document.querySelectorAll("#table .d").forEach(x => x.hidden = !d);
   // Time never costs more than 200 and a failed run costs 250, so the score gives the number of runs.
-  $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td>${esc(r.name)}</td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
-  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">Change</button>` : "");
-  if ($("rename")) $("rename").onclick = () => {
-    $("bNote").innerHTML = `<form id="ren" class="row" style="margin:0;display:flex;gap:10px"><input id="newName" maxlength="20" aria-label="New name" style="align-self:stretch;border:1px solid var(--dim);border-radius:6px;background:var(--bg);padding:0 12px"><button class="go">Save</button></form>`; $("newName").value = me.name; $("newName").focus();
+  $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td><div class="who"><span>${esc(r.name)}</span>${r.langs.filter(l => RC.LANGS[l]).map(l => `<img src="vendor/languages/${l}.svg" width="18" height="18" alt="${RC.LANGS[l]}" title="${RC.LANGS[l]}">`).join("")}</div></td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
+  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : period === "today" ? "Nobody's fixed today's bug yet." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">Change</button>` : "");
+  const nameBox = (label, button) => {
+    $("bNote").innerHTML = `${label}<form id="ren" class="row" style="margin:0;display:flex;gap:10px"><input id="newName" maxlength="20" aria-label="New name" style="align-self:stretch;border:1px solid var(--dim);border-radius:6px;background:var(--bg);padding:0 12px"><button class="go">${button}</button></form>`; $("newName").value = me.name;
     $("ren").onsubmit = async e => { e.preventDefault(); const v = $("newName").value.trim().slice(0, 20); if (!v) return; try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("bNote").textContent = oops(e); } board(); };
   };
+  if ($("rename")) $("rename").onclick = () => { nameBox("", "Save"); $("newName").focus(); };
+  else if (you) nameBox(`<p style="margin-bottom:10px">You're on here without a name.</p>`, "Add your name");
 }
 
 // ---- past bugs ----
 async function archive() {
   let r; try { r = await call("puzzle?list=1"); } catch (e) { return $("list").innerHTML = `<p class="none dim">${oops(e)}</p>`; }
-  $("aNote").textContent = local ? "You're on localhost, so every problem is open. Players only see past ones." : "For practice. These don't count towards the leaderboard or your streak.";
+  $("aNote").textContent = local ? "You're on localhost, so every problem is open. Players only see past ones." : "Your first try at each one goes on its leaderboard. Only today's bug counts towards your streak and the week.";
   $("list").innerHTML = r.list.map(({ n, title, kind }) => {
     const g = me.games[id(n, me.lang)] || Object.keys(RC.LANGS).map(l => me.games[id(n, l)]).find(Boolean);
     return `<button data-n="${+n}"><span class="dim">${+n}</span><span><b>${esc(title)}</b> <span class="dim sm">${esc(kind)}</span></span><span class="sm ${g?.won ? "ok" : "dim"}">${g?.done ? (g.won ? "Fixed" : "Not solved") : g ? "Started" : ""}</span></button>`;
@@ -230,11 +235,11 @@ $("list").onclick = e => { const b = e.target.closest("button"); if (b) { day = 
 // ---- moving around ----
 function header() { const k = streak().cur; $("streak").innerHTML = k ? `${k} day<span class="wide"> streak</span>` : ""; $("streak").setAttribute("aria-label", k ? k + " day streak" : ""); }
 function show() {
-  const h = location.hash.slice(1), v = h === "board" || h === "archive" ? h : "play", m = h.match(/^bug-(\d+)$/);
+  const h = location.hash.slice(1), b = h.match(/^board(?:-(\d+))?$/), v = b ? "board" : h === "archive" ? h : "play", m = h.match(/^bug-(\d+)$/);
   clearInterval(tick); ["play", "board", "archive"].forEach(x => $(x).hidden = x !== v);
-  document.querySelectorAll("header a").forEach(a => a.hash === "#" + h ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  document.querySelectorAll("header a").forEach(a => a.hash === "#" + (b ? "board" : h) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   header();
-  if (v === "play") { day = m && +m[1] >= 1 ? +m[1] : now(); play(); } else ({ board, archive })[v]();
+  if (v === "play") { day = m && +m[1] >= 1 ? +m[1] : now(); play(); } else { if (b) { boardDay = b[1] < now() ? +b[1] : 0; period = boardDay ? "past" : "today"; } ({ board, archive })[v](); }
   scrollTo(0, 0);
 }
 addEventListener("hashchange", show);

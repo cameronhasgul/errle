@@ -1,5 +1,5 @@
-// Leaderboards, one per language for each day and week, and players' names. Scores are only ever written by play.js.
-const RC = require("../server/puzzles.js"), { send, tooMany, address } = require("../server/redis.js"), { okPlayer, api } = require("../server/rules.js");
+// The leaderboard for each bug and each week, with the languages each player used, and players' names. Scores are only ever written by play.js.
+const RC = require("../server/puzzles.js"), { send, tooMany, address } = require("../server/redis.js"), { okPlayer, okDay, everyone, api } = require("../server/rules.js");
 const clean = n => String(n || "").normalize("NFKC").replace(/[\p{C}\p{Zl}\p{Zp}\u034f\u115f\u1160\u3164]/gu, "").replace(/\s+/g, " ").trim().slice(0, 20);
 
 module.exports = api(async (req, res) => {
@@ -14,12 +14,13 @@ module.exports = api(async (req, res) => {
     return res.status(200).json({ name });
   }
   if (req.method !== "GET") return res.status(405).json({ error: "method" });
-  const { lang, period } = req.query, day = RC.dayNumber(), week = period === "week";
-  if (typeof lang !== "string" || !Object.hasOwn(RC.LANGS, lang)) return res.status(400).json({ error: "bad request" });
-  const key = week ? `board:week:${RC.weekOf(day)}:${lang}` : `board:day:${day}:${lang}`;
-  const [flat, total, rank, own] = await send(["ZREVRANGE", key, 0, 49, "WITHSCORES"], ["ZCARD", key], ["ZREVRANK", key, known ? pid : "-"], ["ZSCORE", key, known ? pid : "-"]);
+  const week = req.query.period === "week", day = req.query.day === undefined ? RC.dayNumber() : Number(req.query.day);
+  if (!okDay(day)) return res.status(400).json({ error: "bad request" });
+  const board = week ? "board:week:" + RC.weekOf(day) : "board:day:" + day, key = board + ":all", read = () => send(["ZREVRANGE", key, 0, 49, "WITHSCORES"], ["ZCARD", key], ["ZREVRANK", key, known ? pid : "-"], ["ZSCORE", key, known ? pid : "-"]);
+  let found = await read(); if (!found[1]) { await send(...everyone(board)); found = await read(); }
+  const [flat, total, rank, own] = found;
   const ids = flat.filter((_, i) => i % 2 === 0), vals = flat.filter((_, i) => i % 2).map(Number), ask = known ? [...ids, pid] : ids;
-  const [names] = ask.length ? await send(["HMGET", "names", ...ask]) : [[]];
-  const row = (i, v, name, me) => ({ rank: i + 1, name: name || "Anonymous", me, score: week ? v : Math.floor(v / 1000), secs: week ? null : 999 - v % 1000 });
-  res.status(200).json({ total, rows: ids.map((id, i) => row(i, vals[i], names[i], known && id === pid)), you: rank == null ? null : row(rank, Number(own), names[ids.length], true) });
+  const L = Object.keys(RC.LANGS), [names, ...used] = ask.length ? await send(["HMGET", "names", ...ask], ...L.map(l => ["ZMSCORE", `${board}:${l}`, ...ask])) : [[]];
+  const row = (i, v, at, me) => ({ rank: i + 1, name: names[at] || "Anonymous", me, langs: L.filter((_, k) => used[k][at] != null), score: week ? v : Math.floor(v / 1000), secs: week ? null : 999 - v % 1000 });
+  res.status(200).json({ total, rows: ids.map((id, i) => row(i, vals[i], i, known && id === pid)), you: rank == null ? null : row(rank, Number(own), ids.length, true) });
 });

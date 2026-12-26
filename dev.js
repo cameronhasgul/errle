@@ -9,6 +9,7 @@ const redis = {
   SET: (k, v, ...o) => o.includes("NX") && k in db ? null : (db[k] = v, "OK"), GET: k => db[k] ?? null, DEL: k => delete db[k], EXPIRE: () => 1, INCR: k => (db[k] = (db[k] || 0) + 1), SADD: (k, v) => (at(k)[v] = 1),
   HSET: (k, ...p) => { for (let i = 0; i < p.length; i += 2) at(k)[p[i]] = p[i + 1]; return 1; }, HMGET: (k, ...f) => f.map(x => db[k]?.[x] ?? null), HINCRBY: (k, f, n) => (at(k)[f] = (at(k)[f] || 0) + n),
   ZADD: (k, s, m) => (at(k)[m] = s, 1), ZREM: (k, m) => +delete at(k)[m], ZINCRBY: (k, n, m) => (at(k)[m] = (at(k)[m] || 0) + n), ZCARD: k => top(k).length,
+  ZUNIONSTORE: (to, n, ...ks) => { const u = {}; for (const k of ks) for (const [m, s] of top(k)) u[m] = (u[m] || 0) + s; delete db[to]; if (Object.keys(u).length) db[to] = u; return Object.keys(u).length; }, ZMSCORE: (k, ...ms) => ms.map(m => db[k]?.[m] == null ? null : String(db[k][m])),
   ZREVRANGE: (k, a, b) => top(k).slice(a, b + 1).flatMap(([m, s]) => [m, String(s)]), ZREVRANK: (k, m) => { const i = top(k).findIndex(x => x[0] === m); return i < 0 ? null : i; }, ZSCORE: (k, m) => db[k]?.[m] == null ? null : String(db[k][m])
 };
 const secret = require("crypto").randomBytes(16).toString("hex");

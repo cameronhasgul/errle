@@ -25,7 +25,15 @@ dev.stdout.once("data", async () => { try {
   r = await play({ ...g, action: "run", files: files("javascript", true) }); is("can't win once it's over", !r.j.game.won);
   const w = { pid: pid(), day: today, lang: "javascript" }; await play({ ...w, action: "start" }); const both = await Promise.all([1, 2, 3, 4, 5].map(() => play({ ...w, action: "run", files: files("javascript") }))); is("five runs at once can't get past the count", both.filter(x => x.s === 409).length + both.filter(x => x.s === 200).length === 5 && (await play({ ...w, action: "start" })).j.game.runs.length === both.filter(x => x.s === 200).length);
   r = await play({ ...w, action: "run", files: files("javascript", true) }); is("a real fix wins", r.j.game.won, r.t.slice(0, 300));
-  const s = await get("api/scores?lang=javascript&period=today"); is("the board has one row and no player ids", JSON.parse(s.t).rows.length === 1 && !/[0-9a-f]{32}/.test(s.t));
+  const s = await get("api/scores?period=today"); is("the board has one row and no player ids", JSON.parse(s.t).rows.length === 1 && !/[0-9a-f]{32}/.test(s.t));
+  is("the board says which language they used", JSON.parse(s.t).rows[0].langs.join() === "javascript");
+  is("boards for days to come are refused", (await get("api/scores?day=" + (today + 1))).s === 400 && (await get("api/scores?day=x")).s === 400);
+  if (today > 1) {
+    const old = RC.load(RC.idFor(1), "javascript"), x = old.files.map(f => [...f.lines]); [...old.fixes].reverse().forEach(g => x[g.f].splice(g.i, g.n, g.text)); const right = x.map(a => ({ text: a.join("\n") })), o = { pid: pid(), day: 1, lang: "javascript" };
+    await play({ ...o, action: "start" }); r = await play({ ...o, action: "run", files: right }); is("a first try at a past bug is ranked, but isn't live", r.j.game.won && r.j.game.ranked && !r.j.game.live);
+    const past = JSON.parse((await get("api/scores?day=1")).t), wk = JSON.parse((await get("api/scores?period=week")).t); is("it goes on that bug's board and not the week's", past.total === 1 && wk.total === 1);
+    const q = { ...o, pid: pid() }; await play({ ...q, action: "start" }); await play({ ...q, action: "quit" }); await play({ ...q, lang: "python", action: "start" }); r = await play({ ...q, lang: "python", action: "start" }); is("seeing the answer first means no place in a second language", !r.j.game.ranked);
+  }
   const nm = await fetch(U + "api/scores", { method: "POST", headers: { "x-player": w.pid, "content-type": "application/json" }, body: JSON.stringify({ name: "\u202e<img src=x onerror=1>\u200b" }) }).then(r => r.json()); is("names are trimmed and cleaned", nm.name.length <= 20 && !/[\u202e\u200b]/.test(nm.name));
   const wrong = [{}, { ...g, lang: "__proto__", action: "start" }, { ...g, day: "2", action: "start" }, { ...g, day: 1.5, action: "start" }, { ...g, pid: "x", action: "start" }, { ...g, action: "zap" }, { ...g, pid: { a: 1 }, action: "start" }, { ...g, lang: ["go"], action: "start" }]; is("odd requests are refused", (await Promise.all(wrong.map(play))).every(x => x.s === 400));
   const v = { pid: pid(), day: today, lang: "javascript" }; await play({ ...v, action: "start" }); is("oversized code is refused", (await play({ ...v, action: "run", files: files("javascript").map(() => ({ text: "x".repeat(13000) })) })).s === 400);

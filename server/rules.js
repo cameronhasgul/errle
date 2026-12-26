@@ -8,4 +8,6 @@ const api = go => async (req, res) => {
   if (!require("./redis.js").ready) return res.status(503).json({ error: "database not connected" });
   try { await go(req, res); } catch (e) { console.error(e); if (!res.headersSent) res.status(500).json({ error: "server" }); }
 };
-module.exports = { local, okPlayer, okDay, api };
+// The board for all languages together is made from the six separate ones.
+const everyone = board => [["ZUNIONSTORE", board + ":all", 6, ...Object.keys(RC.LANGS).map(l => `${board}:${l}`)], ["EXPIRE", board + ":all", 60 * 60 * 24 * 60]];
+module.exports = { local, okPlayer, okDay, everyone, api };

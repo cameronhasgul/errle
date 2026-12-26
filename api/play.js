@@ -34,6 +34,8 @@ async function finish(day, lang, pid, g, won) {
     cmds.push(["HINCRBY", stats, "played", 1], ["HINCRBY", stats, "seconds", g.secs], ["SADD", `players:${day}`, pid]);
     if (won) cmds.push(["HINCRBY", stats, "solved", 1], ["HINCRBY", stats, "solved_in_" + g.runs.length, 1]);
   }
+  cmds.push(["HINCRBY", "totals", "finished", 1]);
+  if (won) cmds.push(["HINCRBY", "totals", "fixed", 1], ["SADD", "players:fixed", pid]);
   if (g.ranked && won) cmds.push(...place(day, lang, pid, g));
   await send(...cmds);
 }
@@ -65,6 +67,8 @@ module.exports = api(async (req, res) => {
         else { g = { start: Date.now(), wait: 0, runs: "", done: false, won: false, secs: 0, ranked: false, live: false };
           if (day > OLD || !(await others(day, lang, pid)).length) g.ranked = !!(await send(["SET", `played:${day}:${pid}`, lang, "NX", "EX", KEEP]))[0];
           g.live = g.ranked && day === RC.dayNumber();
+          // Running totals, kept for good. players:days counts the days each player has played, so 2 or more means they came back.
+          await send(["HINCRBY", "totals", "started", 1], ["SADD", "players:ever", pid], ...(g.live ? [["SADD", `started:${day}`, pid], ["ZINCRBY", "players:days", 1, pid]] : []));
         }
         await send(...store(k, g));
       } else if (day <= OLD && g.won && !g.ranked) {

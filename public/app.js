@@ -8,7 +8,7 @@ const plural = (k, w) => k + " " + w + (k === 1 ? "" : "s");
 addEventListener("click", e => { const b = e.target.closest?.("button"); if (b && !matchMedia("(prefers-reduced-motion:reduce)").matches) b.animate([{ scale: .94 }, { scale: 1.035, offset: .45 }, { scale: 1 }], { duration: 260, easing: "ease-out" }); }, true);
 
 // ---- saved on this device ----
-let me = { pid: "", name: "", lang: "python", games: {} };
+let me = { pid: "", name: "", uni: "", lang: "python", games: {} };
 try { me = { ...me, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch {}
 if (!me.pid) me.pid = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 if (!Object.hasOwn(RC.LANGS, me.lang)) me.lang = "python";
@@ -71,6 +71,41 @@ function menu(box, on, then, note = () => "") {
   ul.onclick = e => { const li = e.target.closest("li"); if (li) take(+li.dataset.i); };
   el.onfocusout = e => { if (!el.contains(e.relatedTarget)) shut(); };
 }
+
+// ---- university menu ----
+addEventListener("error", e => { if (e.target.classList?.contains("logo")) e.target.style.visibility = "hidden"; }, true); // a logo that's missing
+const uniOf = i => UNIS.find(u => u[0] === i), logo = i => `<img class="logo" src="vendor/universities/${i}.png" width="20" height="20" loading="lazy" alt="">`;
+// Every word typed has to start a word in the name, its web address or its short names. Short names typed in full come first, then places that start with it, then other names.
+function find(text) {
+  const words = t => t.toLowerCase().replace(/['’]/g, "").split(/[^a-z0-9]+/).filter(Boolean), q = words(text), fits = t => { const w = words(t); return q.every(x => w.some(y => y.startsWith(x))); };
+  const place = u => words(u[1].replace(/^(The |University (of the |for the |of |College )?)/, "")), rank = u => q.length === 1 && words((u[2] || "") + " " + u[0]).includes(q[0]) ? 0 : place(u)[0]?.startsWith(q[0]) ? 1 : fits(u[1]) ? 2 : 3;
+  return q.length ? UNIS.filter(u => fits(u.join(" "))).sort((a, b) => rank(a) - rank(b)) : UNIS;
+}
+function uniMenu(box, on, then) {
+  const el = $(box), u = uniOf(on); let list = [], at = 0;
+  el.innerHTML = `<button type="button" id="${box}B" aria-haspopup="listbox" aria-expanded="false" aria-label="University: ${u ? esc(u[1]) : "none"}">${u ? logo(on) : ""}<span>${u ? esc(u[1]) : "Choose"}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></button><div class="pop" hidden><input id="${box}Q" role="combobox" aria-expanded="true" aria-controls="${box}L" aria-autocomplete="list" aria-label="Search universities" placeholder="Search" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><ul role="listbox" id="${box}L" aria-label="Universities"></ul></div>`;
+  const [b, pop] = el.children, [q, ul] = pop.children;
+  const go = (i, look) => { at = i; [...ul.children].forEach((li, k) => { li.classList.toggle("at", k === i); if (k === i && look) li.scrollIntoView({ block: "nearest" }); }); list[i] ? q.setAttribute("aria-activedescendant", box + i) : q.removeAttribute("aria-activedescendant"); };
+  const draw = () => {
+    list = [...(u && !q.value.trim() ? [["", "None"]] : []), ...find(q.value)];
+    ul.innerHTML = list.map(([i, name], k) => `<li role="option" id="${box}${k}" data-i="${k}" aria-selected="${i === on}">${i ? logo(i) : "<i></i>"}<span>${esc(name)}</span></li>`).join("") || `<li class="no" aria-disabled="true">No match</li>`; ul.scrollTop = 0; go(Math.max(0, q.value.trim() ? 0 : list.findIndex(x => x[0] === on)), true);
+  };
+  const shut = back => { pop.hidden = true; b.setAttribute("aria-expanded", "false"); if (back) b.focus(); };
+  const take = i => { const x = list[i]; if (!x) return; uniMenu(box, x[0], then); $(box + "B").focus(); then(x[0]); };
+  b.onclick = () => { if (!pop.hidden) return shut(); pop.hidden = false; b.setAttribute("aria-expanded", "true"); q.value = ""; draw(); q.focus({ preventScroll: true }); pop.scrollIntoView({ block: "nearest" }); };
+  b.onkeydown = e => { if (e.key === "ArrowDown" && pop.hidden) { e.preventDefault(); b.click(); } };
+  q.oninput = draw;
+  q.onkeydown = e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); go(Math.max(0, Math.min(list.length - 1, at + (e.key === "ArrowDown" ? 1 : -1))), true); }
+    else if (e.key === "Enter") { e.preventDefault(); if (!e.isComposing) take(at); } else if (e.key === "Escape") { e.preventDefault(); shut(true); }
+  };
+  ul.onmousemove = e => { const li = e.target.closest("[data-i]"); if (li && +li.dataset.i !== at) go(+li.dataset.i); };
+  ul.onmousedown = e => e.preventDefault(); // keeps the search box focused until the click lands
+  ul.onclick = e => { const li = e.target.closest("[data-i]"); if (li) take(+li.dataset.i); };
+  el.onfocusout = e => { if (!el.contains(e.relatedTarget)) shut(); };
+}
+async function saveMe(v) { const r = await call("scores", v); if (r.name) me.name = r.name; if (r.uni !== undefined) me.uni = r.uni; save(); }
+
 // Changing language before the first run keeps the same clock and the same place in the day.
 async function swap(l) {
   const g = cur; if (busy) return;
@@ -187,12 +222,17 @@ function finishPanel(p) {
     <details id="mine"><summary>Your code and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
   menu("oLang", g.lang, l => { me.lang = l; save(); play(); scrollTo(0, 0); }, l => me.games[id(g.n, l)]?.done ? "done" : "");
   // Finished before the server sent this, so ask for it once.
-  if (g.won && !g.ranked && !g.first && !g.asked) move("start", g).then(r => { g.asked = true; sync(g, r.game); if (cur === g) finishPanel(p); }).catch(() => {});
+  if (g.won && !g.ranked && !g.first && !g.checked) move("start", g).then(r => { g.checked = true; sync(g, r.game); if (cur === g) finishPanel(p); }).catch(() => {});
   const toBoard = () => location.hash = g.n === now() ? "board" : "board-" + g.n;
   if ($("nameForm")) $("nameForm").onsubmit = async e => {
     e.preventDefault(); const v = $("nick").value.trim().slice(0, 20); if (!v) return $("note").textContent = "Type a name first.";
-    try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("note").textContent = oops(e); }
-    toBoard();
+    try { await saveMe({ name: v }); } catch (e) { return $("note").textContent = oops(e); }
+    if (cur !== g || !$("nameForm")) return;
+    // They're on the board now. The university is a second, optional step.
+    const f = $("nameForm"); let pick = ""; $("note").textContent = "";
+    f.outerHTML = `<form id="uniForm"><p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="uUni"></div><button class="txt" id="uniGo">Skip</button></form>`;
+    uniMenu("uUni", "", i => { pick = i; $("uniGo").textContent = i ? "Done" : "Skip"; $("uniGo").className = i ? "go" : "txt"; if (i) $("uniGo").focus(); }); $("uUniB").focus();
+    $("uniForm").onsubmit = async e => { e.preventDefault(); if (pick) try { await saveMe({ uni: pick }); } catch (e) { return $("note").textContent = oops(e); } toBoard(); };
   };
   if (local) $("again").onclick = async () => { try { await move("again", g); } catch (e) { return $("note").textContent = oops(e); } delete me.games[id(g.n, g.lang)]; save(); header(); play(); scrollTo(0, 0); };
   $("toBoard").onclick = toBoard;
@@ -212,11 +252,11 @@ async function board() {
   if (you && !rows.some(r => r.me)) rows = [...rows, you];
   document.querySelectorAll("#table .d").forEach(x => x.hidden = !d);
   // Time never costs more than 200 and a failed run costs 250, so the score gives the number of runs.
-  $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td><div class="who"><span>${esc(r.name)}</span>${r.langs.filter(l => RC.LANGS[l]).map(l => `<img src="vendor/languages/${l}.svg" width="18" height="18" alt="${RC.LANGS[l]}" title="${RC.LANGS[l]}">`).join("")}</div></td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
-  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : period === "today" ? "Nobody's fixed today's bug yet." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">Change</button>` : "");
+  $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td><div class="who"><span>${esc(r.name)}</span>${uniOf(r.uni) ? logo(r.uni).replace('alt=""', `alt="${esc(uniOf(r.uni)[1])}" title="${esc(uniOf(r.uni)[1])}"`) : ""}${r.langs.filter(l => RC.LANGS[l]).map(l => `<img src="vendor/languages/${l}.svg" width="18" height="18" alt="${RC.LANGS[l]}" title="${RC.LANGS[l]}">`).join("")}</div></td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
+  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : period === "today" ? "Nobody's fixed today's bug yet." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">${me.uni ? "Change" : "Change name or add university"}</button>` : "");
   const nameBox = (label, button) => {
-    $("bNote").innerHTML = `${label}<form id="ren" class="row" style="margin:0;display:flex;gap:10px"><input id="newName" maxlength="20" aria-label="New name" style="align-self:stretch;border:1px solid var(--dim);border-radius:6px;background:var(--bg);padding:0 12px"><button class="go">${button}</button></form>`; $("newName").value = me.name;
-    $("ren").onsubmit = async e => { e.preventDefault(); const v = $("newName").value.trim().slice(0, 20); if (!v) return; try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("bNote").textContent = oops(e); } board(); };
+    $("bNote").innerHTML = `${label}<form id="ren"><input id="newName" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="rUni"></div><button class="go">${button}</button></form>`; $("newName").value = me.name; let uni = me.uni; uniMenu("rUni", uni, i => uni = i);
+    $("ren").onsubmit = async e => { e.preventDefault(); const v = $("newName").value.trim().slice(0, 20); if (!v) return; try { await saveMe({ name: v, ...(uni !== me.uni && { uni }) }); } catch (e) { return $("bNote").textContent = oops(e); } board(); };
   };
   if ($("rename")) $("rename").onclick = () => { nameBox("", "Save"); $("newName").focus(); };
   else if (you) nameBox(`<p style="margin-bottom:10px">You're on here without a name.</p>`, "Add your name");

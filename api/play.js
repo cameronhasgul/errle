@@ -17,7 +17,7 @@ function place(day, lang, pid, g) {
     ...(g.live ? [["ZINCRBY", `${week}:${lang}`, pts, pid], ["EXPIRE", `${week}:${lang}`, KEEP], ...everyone(week)] : [])];
 }
 // Until 27 December only today's bug could be ranked. OLD covers the bugs from then, so people who fixed one still get a place.
-const OLD = 5, others = async (day, lang, pid) => (await Promise.all(Object.keys(RC.LANGS).filter(l => l !== lang).map(l => find(key(day, l, pid))))).filter(g => g?.done);
+const OLD = 5, others = async (day, lang, pid) => (await Promise.all(Object.keys(RC.LANGS).filter(l => l !== lang).map(async l => ({ lang: l, g: await find(key(day, l, pid)) })))).filter(x => x.g?.done);
 const given = (id, lang) => RC.load(id, lang).files.map(f => ({ name: f.name, text: f.lines.join("\n") }));
 
 function view(id, lang, g) {
@@ -67,8 +67,12 @@ module.exports = api(async (req, res) => {
           g.live = g.ranked && day === RC.dayNumber();
         }
         await send(...store(k, g));
-      } else if (day <= OLD && g.won && !g.ranked && !(await others(day, lang, pid)).some(o => o.start < g.start) && (await send(["SET", `played:${day}:${pid}`, lang, "NX", "EX", KEEP]))[0]) {
-        g.ranked = true; await send(...store(k, g), ...place(day, lang, pid, g));
+      } else if (day <= OLD && g.won && !g.ranked) {
+        // The first game they finished is the one that counts. Back then, starting in one language and fixing it in another
+        // wasn't ranked either, so only a finished game stands in the way.
+        const [had] = await send(["GET", `played:${day}:${pid}`]), prev = had && await find(key(day, had, pid));
+        const e = [{ lang, g }, ...await others(day, lang, pid)].sort((a, b) => a.g.start - b.g.start)[0];
+        if (!prev?.done && e.g.won) { e.g.ranked = true; await send(["SET", `played:${day}:${pid}`, e.lang, "EX", KEEP], ...(had && had !== e.lang ? [["DEL", key(day, had, pid)]] : []), ...store(key(day, e.lang, pid), e.g), ...place(day, e.lang, pid, e.g)); }
       }
       return reply(g, { files: given(id, lang) });
     }

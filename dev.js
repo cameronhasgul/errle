@@ -7,6 +7,7 @@ for (const k of Object.keys(db)) if (/^(lock|hits):/.test(k)) delete db[k];
 const top = k => Object.entries(db[k] || {}).sort((a, b) => b[1] - a[1]), at = k => db[k] ??= {};
 const redis = {
   SET: (k, v, ...o) => o.includes("NX") && k in db ? null : (db[k] = v, "OK"), GET: k => db[k] ?? null, DEL: k => delete db[k], EXPIRE: () => 1, INCR: k => (db[k] = (db[k] || 0) + 1), SADD: (k, v) => (at(k)[v] = 1),
+  HSETNX: (k, f, v) => at(k)[f] != null ? 0 : (at(k)[f] = v, 1), HGET: (k, f) => db[k]?.[f] ?? null,
   HSET: (k, ...p) => { for (let i = 0; i < p.length; i += 2) at(k)[p[i]] = p[i + 1]; return 1; }, HDEL: (k, f) => { const had = db[k]?.[f] != null; if (had) delete db[k][f]; return +had; }, HMGET: (k, ...f) => f.map(x => db[k]?.[x] ?? null), HINCRBY: (k, f, n) => (at(k)[f] = (at(k)[f] || 0) + n),
   ZADD: (k, s, m) => (at(k)[m] = s, 1), ZREM: (k, m) => +delete at(k)[m], ZINCRBY: (k, n, m) => (at(k)[m] = (at(k)[m] || 0) + n), ZCARD: k => top(k).length,
   ZUNIONSTORE: (to, n, ...ks) => { const u = {}; for (const k of ks) for (const [m, s] of top(k)) u[m] = (u[m] || 0) + s; delete db[to]; if (Object.keys(u).length) db[to] = u; return Object.keys(u).length; }, ZMSCORE: (k, ...ms) => ms.map(m => db[k]?.[m] == null ? null : String(db[k][m])),

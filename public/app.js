@@ -213,7 +213,7 @@ function finishPanel(p) {
     return `<div class="diff"><div class="f">${esc(f.file)}, line ${+f.line}</div>${f.was.map(x => `<div class="x">- ${esc(x.slice(pad))}</div>`).join("")}${f.is.map(x => `<div class="z">+ ${esc(x.slice(pad))}</div>`).join("")}</div>`; }).join("");
   $("done").innerHTML = `<p class="dim">No. ${g.n}, ${esc(p.title)}</p><h1 tabindex="-1">${g.won ? "Fixed. " + g.score + " points" : g.secs >= RC.LIMIT ? "Out of time" : "Not fixed"}</h1>
     ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}.</p>` : ""}
-    ${join ? (time ? `<p>The leaderboard uses ${time}.</p>` : "") + `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : counts ? `<p>You're on the leaderboard as ${esc(me.name)}${time ? ", with " + time : ""}.</p>${me.uni || me.skipped ? "" : `<form id="uniForm"></form>`}` : g.won && g.first ? `<p>You'd already seen the answer to this one, so it can't go on the leaderboard. The next one can.</p>` : ""}
+    ${join ? (time ? `<p>The leaderboard uses ${time}.</p>` : "") + `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form><p class="dim" id="once" style="margin-top:8px">You can't change your name later.</p>` : counts ? `<p>You're on the leaderboard as ${esc(me.name)}${time ? ", with " + time : ""}.</p>${me.uni || me.skipped ? "" : `<form id="uniForm"></form>`}` : g.won && g.first ? `<p>You'd already seen the answer to this one, so it can't go on the leaderboard. The next one can.</p>` : ""}
     ${g.answer ? `<p class="why">${esc(g.answer)}</p>` : ""}${diff}
     <div class="row"><button class="${join ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
     <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
@@ -236,7 +236,7 @@ function finishPanel(p) {
     try { await saveMe({ name: v }); } catch (e) { return $("note").textContent = oops(e); }
     if (cur !== g || !$("nameForm")) return;
     // They're on the board now. The university is a second, optional step.
-    $("note").textContent = ""; $("nameForm").outerHTML = `<form id="uniForm"></form>`; askUni(); $("uUniB").focus();
+    $("note").textContent = ""; $("once").remove(); $("nameForm").outerHTML = `<form id="uniForm"></form>`; askUni(); $("uUniB").focus();
   };
   if (local) $("again").onclick = async () => { try { await move("again", g); } catch (e) { return $("note").textContent = oops(e); } delete me.games[id(g.n, g.lang)]; save(); header(); play(); scrollTo(0, 0); };
   $("toBoard").onclick = toBoard;
@@ -253,17 +253,24 @@ async function board() {
   const mine = ++ask, d = period !== "week"; let rows = [], you = null, note = "", failed = false;
   try { const r = await call("scores?" + (d ? "day=" + (period === "past" ? boardDay : now()) : "period=week")); rows = r.rows; you = r.you; note = r.total > 50 ? r.total + " players" : ""; } catch { failed = true; }
   if (mine !== ask) return;
+  if (you) { me.name = you.named ? you.name : ""; save(); } // the server's copy is the one that counts
   if (you && !rows.some(r => r.me)) rows = [...rows, you];
   document.querySelectorAll("#table .d").forEach(x => x.hidden = !d);
   // Time never costs more than 200 and a failed run costs 250, so the score gives the number of runs.
   $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td><div class="who"><span>${esc(r.name)}</span>${uniOf(r.uni) ? logo(r.uni).replace('alt=""', `alt="${esc(uniOf(r.uni)[1])}" title="${esc(uniOf(r.uni)[1])}"`) : ""}${r.langs.filter(l => RC.LANGS[l]).map(l => `<img src="vendor/languages/${l}.svg" width="18" height="18" alt="${RC.LANGS[l]}" title="${RC.LANGS[l]}">`).join("")}</div></td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
-  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : period === "today" ? "Nobody's fixed today's bug yet." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">${me.uni ? "Change" : "Change name or add university"}</button>` : "");
-  const nameBox = (label, button) => {
-    $("bNote").innerHTML = `${label}<form id="ren"><input id="newName" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="rUni"></div><button class="go">${button}</button></form>`; $("newName").value = me.name; let uni = me.uni; uniMenu("rUni", uni, i => uni = i);
-    $("ren").onsubmit = async e => { e.preventDefault(); const v = $("newName").value.trim().slice(0, 20); if (!v) return; try { await saveMe({ name: v, ...(uni !== me.uni && { uni }) }); } catch (e) { return $("bNote").textContent = oops(e); } board(); };
+  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : period === "today" ? "Nobody's fixed today's bug yet." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">${me.uni ? "Change university" : "Add university"}</button>` : "");
+  // A name can only be set once. The university can be changed at any time.
+  const edit = () => {
+    const first = !me.name; let uni = me.uni;
+    $("bNote").innerHTML = `${first ? `<p style="margin-bottom:10px">You're on here without a name. You can't change it once it's added.</p>` : ""}<form id="ren">${first ? `<input id="newName" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name">` : ""}<p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="rUni"></div><button class="go">${first ? "Add your name" : "Save"}</button></form>`; uniMenu("rUni", uni, i => uni = i);
+    $("ren").onsubmit = async e => {
+      e.preventDefault(); const name = first && $("newName").value.trim().slice(0, 20); if (first && !name) return;
+      if (first || uni !== me.uni) try { await saveMe({ ...(first && { name }), ...(uni !== me.uni && { uni }) }); } catch (e) { return $("bNote").textContent = oops(e); }
+      board();
+    };
   };
-  if ($("rename")) $("rename").onclick = () => { nameBox("", "Save"); $("newName").focus(); };
-  else if (you) nameBox(`<p style="margin-bottom:10px">You're on here without a name.</p>`, "Add your name");
+  if ($("rename")) $("rename").onclick = () => { edit(); $("rUniB").focus(); };
+  else if (you) edit();
 }
 
 // ---- past bugs ----

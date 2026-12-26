@@ -1,0 +1,10 @@
+{
+  "name": "errle",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node tests/problems.js",
+    "start": "node dev.js"
+  }
+}

@@ -1,0 +1,244 @@
+{
+const $ = i => document.getElementById(i), KEY = "rootcause-v1";
+const esc = t => String(t).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const mmss = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+const plural = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+
+// A quick tap or a key press is too short to see, so play the bounce on every click.
+addEventListener("click", e => { const b = e.target.closest?.("button"); if (b && !matchMedia("(prefers-reduced-motion:reduce)").matches) b.animate([{ scale: .94 }, { scale: 1.035, offset: .45 }, { scale: 1 }], { duration: 260, easing: "ease-out" }); }, true);
+
+// ---- saved on this device ----
+let me = { pid: "", name: "", lang: "python", games: {} };
+try { me = { ...me, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch {}
+if (!me.pid) me.pid = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+if (!Object.hasOwn(RC.LANGS, me.lang)) me.lang = "python";
+// Drop unfinished games from before the server kept the clock.
+for (const [k, g] of Object.entries(me.games)) { g.runs ||= []; if (!g.done && !g.given) delete me.games[k]; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(me)); } catch {} };
+save();
+
+
+let period = "today", day = 0, cur = null, tick = 0, editors = [], busy = false, local = false, ahead = 0;
+const briefs = {}; // what each problem says before you start it
+const id = (n, l) => n + "-" + l, now = () => RC.dayNumber() + ahead; // `ahead` corrects a wrong clock on this device
+const playedToday = n => Object.values(me.games).find(g => g.n === n && g.ranked);
+
+// ---- talking to the server ----
+async function call(path, body) {
+  const r = await fetch("api/" + path, { method: body ? "POST" : "GET", headers: { "x-player": me.pid, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(65000) });
+  const o = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(o.error || r.status), { code: r.status });
+  if (o.now) { ahead = o.now - RC.dayNumber(); local = !!o.local; }
+  return o;
+}
+const move = (action, g, more) => call("play", { action, pid: me.pid, day: g.n, lang: g.lang, ...more });
+// Takes the server's word for how the game stands.
+const sync = (g, s) => { Object.assign(g, s); g.at = Date.now() - s.used * 1000; save(); };
+const oops = e => e.code === 429 ? "Too many tries. Wait a minute." : e.code === 409 ? "Still working on the last one." : "Can't reach the server. Try again.";
+
+
+// ---- streak: one finished ranked game a day keeps it going ----
+function streak() {
+  const n = now(), on = new Set(Object.values(me.games).filter(g => g.ranked && g.done).map(g => g.n));
+  let cur = 0, d = on.has(n) ? n : n - 1; while (on.has(d)) { cur++; d--; }
+  let best = 0, run = 0, last = 0; for (const x of [...on].sort((a, b) => a - b)) { run = x === last + 1 ? run + 1 : 1; last = x; best = Math.max(best, run); }
+  return { on, cur, best };
+}
+
+function untilNext() {
+  const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":").map(Number), t = 1440 - h * 60 - m;
+  return (t >= 60 ? Math.floor(t / 60) + "h " : "") + t % 60 + "m";
+}
+
+
+// ---- language menu ----
+function menu(box, on, then, note = () => "") {
+  const el = $(box), items = Object.keys(RC.LANGS).map(k => { const t = k === on ? "" : note(k); return { k, note: t, off: !!t && t !== "done" }; });
+  el.innerHTML = `<button type="button" id="${box}B" aria-haspopup="listbox" aria-expanded="false" aria-label="Language: ${RC.LANGS[on]}">${RC.LANGS[on]}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></button><ul role="listbox" tabindex="-1" aria-label="Language" hidden>${items.map((x, i) => `<li role="option" id="${box}${i}" data-i="${i}" aria-selected="${x.k === on}" aria-disabled="${x.off}"><span>${RC.LANGS[x.k]}</span><small>${x.note}</small></li>`).join("")}</ul>`;
+  const b = el.firstChild, ul = el.lastChild; let at = 0;
+  const go = i => { at = i; [...ul.children].forEach((li, k) => li.classList.toggle("at", k === i)); ul.setAttribute("aria-activedescendant", box + i); };
+  const shut = back => { ul.hidden = true; b.setAttribute("aria-expanded", "false"); if (back) b.focus(); };
+  const take = i => { const x = items[i]; if (x.off) return; shut(true); if (x.k !== on) { then(x.k); $(box + "B")?.focus(); } };
+  const step = d => { for (let i = at + d; i >= 0 && i < items.length; i += d) if (!items[i].off) return go(i); };
+  b.onclick = () => { if (!ul.hidden) return shut(); ul.hidden = false; b.setAttribute("aria-expanded", "true"); go(items.findIndex(x => x.k === on)); ul.focus({ preventScroll: true }); };
+  b.onkeydown = e => { if (e.key === "ArrowDown" && ul.hidden) { e.preventDefault(); b.click(); } };
+  ul.onkeydown = e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); step(e.key === "ArrowDown" ? 1 : -1); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); take(at); }
+    else if (e.key === "Escape") { e.preventDefault(); shut(true); } else if (e.key === "Tab") shut();
+    else if (e.key.length === 1) { const i = items.findIndex(x => !x.off && RC.LANGS[x.k].toLowerCase().startsWith(e.key.toLowerCase())); if (i >= 0) go(i); }
+  };
+  ul.onmousemove = e => { const li = e.target.closest("li"); if (li && !items[li.dataset.i].off) go(+li.dataset.i); };
+  ul.onclick = e => { const li = e.target.closest("li"); if (li) take(+li.dataset.i); };
+  el.onfocusout = e => { if (!el.contains(e.relatedTarget)) shut(); };
+}
+// Changing language before the first run keeps the same clock and the same place in the day.
+async function swap(l) {
+  const g = cur; if (busy) return;
+  if (!g || g.done || g.runs.length || me.games[id(g.n, l)]) { me.lang = l; save(); return play(); }
+  busy = true;
+  try { const r = await move("start", { n: g.n, lang: l }, { from: g.lang }); (g.drafts ||= {})[g.lang] = g.files; delete me.games[id(g.n, g.lang)]; me.lang = g.lang = l; g.given = r.files; g.files = g.drafts[l]; me.games[id(g.n, l)] = g; sync(g, r.game); }
+  catch (e) { busy = false; $("say").textContent = oops(e); return menu("eLang", g.lang, swap); }
+  busy = false; play();
+}
+function picker(box, items, on, then) {
+  $(box).innerHTML = items.map(([k, v]) => `<button data-k="${k}" aria-pressed="${k === on}">${v}</button>`).join("");
+  $(box).onclick = e => { const k = e.target.dataset.k; if (k && !busy) then(k); };
+}
+const nice = (n, o) => RC.dateOf(n).toLocaleDateString("en-GB", { ...o, timeZone: "UTC" });
+
+// ---- today's bug ----
+const MODE = { python: "python", javascript: "javascript", java: "text/x-java", cpp: "text/x-c++src", csharp: "text/x-csharp", go: "text/x-go" };
+const code = () => editors.map(e => ({ name: e.name, text: e.get() }));
+function put(files, lang) {
+  editors = []; $("code").innerHTML = files.map((f, i) => `<div class="name2">${esc(f.name)}</div><textarea id="f${i}" aria-label="${esc(f.name)}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>`).join("");
+  files.forEach((f, i) => {
+    const t = $("f" + i), keep = () => { if (cur && !cur.done) { cur.files = code(); save(); } }; t.value = f.text; t.rows = f.text.split("\n").length + 1;
+    if (!window.CodeMirror) { t.oninput = keep; return editors.push({ name: f.name, get: () => t.value, set: v => { t.value = v; keep(); } }); }
+    const unit = lang === "javascript" ? 2 : 4, c = CodeMirror.fromTextArea(t, { mode: MODE[lang], lineNumbers: true, indentUnit: unit, viewportMargin: Infinity, inputStyle: "contenteditable", screenReaderLabel: f.name,
+      extraKeys: { Tab: c => c.somethingSelected() ? c.indentSelection("add") : c.replaceSelection(" ".repeat(unit)), "Shift-Tab": "indentLess", "Cmd-Enter": go, "Ctrl-Enter": go, Esc: c => c.getInputField().blur() } });
+    c.on("change", keep); editors.push({ name: f.name, get: () => c.getValue(), set: v => c.setValue(v), focus: () => c.focus() });
+  });
+}
+async function play() {
+  const n = day, brief = briefs[n]; clearInterval(tick); editors = [];
+  if (!brief) {
+    cur = null; $("code").innerHTML = ""; $("play").classList.add("solo"); $("done").hidden = $("gate").hidden = true; $("report").hidden = false; $("report").classList.add("wait"); ["when", "title", "about", "alert", "want", "from", "log", "tips"].forEach(x => $(x).textContent = "");
+    try { briefs[n] = await call("puzzle?day=" + n); } catch (e) { if (day !== n) return; $("title").textContent = e.code === 404 ? "Not out yet" : "Can't load this"; $("about").textContent = e.code === 404 ? "Come back on the day." : "Check your connection and reload."; return; }
+    if (day === n && !$("play").hidden) play(); return;
+  }
+  const p = brief, g = cur = me.games[id(n, me.lang)] || null, done = !!g?.done, ranked = g ? g.ranked : n === now() && !playedToday(n);
+  $("play").classList.toggle("solo", !g || done); $("report").hidden = done; $("gate").hidden = !!g;
+  $("when").textContent = `No. ${n}, ${nice(n, { weekday: "long", day: "numeric", month: "long" })}${ranked ? "" : ". Practice"}`;
+  $("title").textContent = p.title; $("report").classList.remove("wait"); $("about").textContent = p.about; $("alert").textContent = p.alert; $("want").innerHTML = p.want.map(x => `<li>${esc(x)}</li>`).join(""); const [who, job] = p.from.split(", "); $("from").textContent = `Reported by ${who} (${job}) at ${p.company}, ${/^[aeiou]/.test(p.kind) ? "an" : "a"} ${p.kind}.`; $("log").textContent = p.log;
+  if (!g) menu("gLang", me.lang, swap); else if (!done) menu("eLang", g.lang, swap, () => g.runs.length ? "locked" : "");
+  $("gateNote").textContent = `There ${p.bugs > 1 ? `are ${p.bugs} bugs` : "is 1 bug"} to find and fix. You get ${RC.LIMIT / 60} minutes and 4 runs.${me.lang === "javascript" ? "" : ` Your ${RC.LANGS[me.lang]} is sent to godbolt.org to run.`}`;
+  if (g && !done) { put(g.files || g.given, g.lang); tick = setInterval(clock, 250); } else $("code").innerHTML = "";
+  clock(); marks(); finishPanel(p);
+}
+$("gate").onsubmit = async e => {
+  e.preventDefault(); if (busy) return; const n = day, lang = me.lang; busy = true;
+  try { const r = await move("start", { n, lang }); sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }
+  catch (e) { busy = false; return $("gateNote").textContent = oops(e); }
+  busy = false; if (day !== n) return; header(); play(); scrollTo(0, 0); if (matchMedia("(min-width:821px)").matches) editors[0]?.focus?.();
+};
+const used = g => g.done ? g.secs : Math.min(RC.LIMIT, (Date.now() - g.at) / 1000);
+function clock() {
+  const left = cur ? Math.max(0, RC.LIMIT - used(cur)) : RC.LIMIT;
+  $("clock").textContent = mmss(Math.ceil(left)); $("clock").classList.toggle("low", !!cur && !cur.done && left < 60);
+  if (cur && !cur.done && left <= 0 && !busy) stop();
+}
+function marks() {
+  const g = cur; if (!g || g.done) { $("tips").innerHTML = ""; $("res").innerHTML = ""; return; }
+  $("say").textContent = plural(RC.MAX_GUESSES - g.runs.length, "run") + " left";
+  $("tips").innerHTML = g.clues.map(x => `<p>${esc(x)}</p>`).join("");
+  const l = g.last, hint = g.clues.length ? `<p class="hint">${esc(g.clues.at(-1))}</p>` : ""; $("res").innerHTML = !l ? "" : l.slow ? `<pre>Stopped because it took too long. Is there a loop that never ends?</pre>${hint}` : `<ul>${g.names.map((x, i) => `<li class="${l.pass[i] ? "y" : "n"}" aria-label="${l.pass[i] ? "Passed" : "Failed"}: ${esc(x)}">${esc(x)}</li>`).join("")}</ul>${hint}${l.error ? `<pre>${esc(l.error)}</pre>` : ""}`;
+}
+// The server forgot this game (or it was never there), so start it again.
+const lost = g => { delete me.games[id(g.n, g.lang)]; save(); play(); };
+async function go() {
+  const g = cur; if (busy || !g || g.done) return;
+  const files = code(), flat = f => JSON.stringify(f.map(x => x.text.trim()));
+  if (flat(files) === flat(g.ran || g.given)) return $("say").textContent = "Nothing's changed yet.";
+  const held = document.activeElement === $("run"); busy = true; $("run").disabled = true; $("say").textContent = "Running"; clearInterval(tick); // the clock waits while it runs
+  const long = setTimeout(() => $("say").textContent = g.lang === "go" ? "Still running. Go can take 30 seconds." : "Still running", 6000); let r, bad;
+  try { r = await move("run", g, { files: files.map(f => ({ text: f.text })) }); } catch (e) { bad = e; }
+  clearTimeout(long); busy = false; $("run").disabled = false;
+  if (held && [document.body, $("run")].includes(document.activeElement)) $("run").focus({ preventScroll: true }); // disabling it drops the focus
+  if (r) { sync(g, r.game); if (r.last) { g.last = r.last; g.ran = files; } g.files = cur === g && editors.length ? code() : files; save(); }
+  if (cur !== g) return;
+  if (bad?.code === 404) return lost(g);
+  if (g.done) return over();
+  tick = setInterval(clock, 250);
+  if (bad) return $("say").textContent = (bad.code ? oops(bad) : "No connection.") + " Not counted.";
+  if (r.down) return $("say").textContent = "The compiler didn't answer. Not counted.";
+  if (r.syntax) { $("say").textContent = "Not counted."; return $("res").innerHTML = `<pre>${esc(r.syntax)}</pre>`; }
+  marks(); menu("eLang", g.lang, swap, () => "locked");
+}
+$("run").onclick = go;
+// Asks "Sure?" and acts on a second tap within 4 seconds.
+function twice(b, then) {
+  const was = b.textContent; let t = 0; const calm = () => { clearTimeout(t); t = 0; b.textContent = was; };
+  b.onclick = () => { if (t) { calm(); return then(); } b.textContent = "Sure?"; t = setTimeout(calm, 4000); };
+}
+// Puts the text back in the same editors, so Ctrl+Z brings the player's work back.
+twice($("reset"), () => { if (!busy) editors.forEach((e, i) => { const t = cur.given[i].text; if (e.get() !== t) e.set(t); }); });
+twice($("quit"), stop);
+// Giving up, or running out of time.
+async function stop() {
+  const g = cur; if (busy || !g || g.done) return; busy = true; clearInterval(tick); g.files = code();
+  try { const r = await move("quit", g); busy = false; sync(g, r.game); if (cur === g) over(); }
+  catch (e) { busy = false; if (e.code === 404) return lost(g); if (cur === g) { $("say").textContent = oops(e); setTimeout(() => { if (cur === g && !g.done) tick = setInterval(clock, 250); }, 5000); } }
+}
+function over() { header(); play(); $("play").scrollTop = 0; scrollTo(0, 0); $("done").querySelector("h1")?.focus({ preventScroll: true }); }
+function finishPanel(p) {
+  const g = cur; $("done").hidden = !g?.done; if (!g?.done) return;
+  const k = streak(), n = now();
+  const diff = (g.fixes || []).map(f => { const pad = Math.min(...[...f.was, ...f.is].filter(x => x.trim()).map(x => x.search(/\S/)));
+    return `<div class="diff"><div class="f">${esc(f.file)}, line ${+f.line}</div>${f.was.map(x => `<div class="x">- ${esc(x.slice(pad))}</div>`).join("")}${f.is.map(x => `<div class="z">+ ${esc(x.slice(pad))}</div>`).join("")}</div>`; }).join("");
+  $("done").innerHTML = `<p class="dim">No. ${g.n}, ${esc(p.title)}</p><h1 tabindex="-1">${g.won ? "Fixed. " + g.score + " points" : g.secs >= RC.LIMIT ? "Out of time" : "Not fixed"}</h1>
+    ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}${g.ranked ? "" : ". Practice, so it isn't on the leaderboard"}.</p>` : ""}
+    ${g.ranked && g.won && !me.name ? `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : ""}
+    ${g.answer ? `<p class="why">${esc(g.answer)}</p>` : ""}${diff}
+    <div class="row"><button class="${g.ranked && g.won && !me.name ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
+    <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
+    <ol class="days">${Array.from({ length: 7 }, (_, i) => n - 6 + i).map(d => `<li class="${k.on.has(d) ? "on" : ""} ${d === n ? "now" : ""}" aria-label="${nice(d, { weekday: "long" })}, ${k.on.has(d) ? "played" : "not played"}"><i></i>${"SMTWTFS"[RC.dateOf(d).getUTCDay()]}</li>`).join("")}</ol>
+    <p class="dim" style="margin-top:10px">${k.cur ? k.cur + " day streak" + (k.best > k.cur ? ", best " + k.best : "") + ". " : ""}Next bug in ${untilNext()}.</p>
+    <details id="mine"><summary>Your code and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
+  menu("oLang", g.lang, l => { me.lang = l; save(); play(); scrollTo(0, 0); }, l => me.games[id(g.n, l)]?.done ? "done" : "");
+    if ($("nameForm")) $("nameForm").onsubmit = async e => {
+    e.preventDefault(); const v = $("nick").value.trim().slice(0, 20); if (!v) return $("note").textContent = "Type a name first.";
+    try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("note").textContent = oops(e); }
+    location.hash = "board";
+  };
+  if (local) $("again").onclick = async () => { try { await move("again", g); } catch (e) { return $("note").textContent = oops(e); } delete me.games[id(g.n, g.lang)]; save(); header(); play(); scrollTo(0, 0); };
+  $("toBoard").onclick = () => location.hash = "board";
+  $("share").onclick = async () => {
+    const t = `Errle ${g.n}, ${RC.LANGS[g.lang]}\n${g.runs.map(x => x ? "🟩" : "🟥").join("") || "⬜"} ${g.won ? "fixed in " + mmss(g.secs) : "not solved"}` + (g.won ? `\n${g.score} points` : "") + (g.ranked && k.cur > 1 ? `, ${k.cur} day streak` : "") + "\n" + location.origin;
+    try { await navigator.clipboard.writeText(t); $("note").textContent = "Copied."; } catch { $("note").textContent = t; }
+  };
+}
+
+// ---- leaderboard ----
+let ask = 0;
+async function board() {
+  menu("bLang", me.lang, k => { me.lang = k; save(); board(); }); picker("bPer", [["today", "Today"], ["week", "This week"]], period, k => { period = k; board(); });
+  const mine = ++ask, d = period === "today"; let rows = [], you = null, note = "", failed = false;
+  try { const r = await call(`scores?lang=${me.lang}&period=${period}`); rows = r.rows; you = r.you; note = r.total > 50 ? r.total + " players" : ""; } catch { failed = true; }
+  if (mine !== ask) return;
+  if (you && !rows.some(r => r.me)) rows = [...rows, you];
+  document.querySelectorAll("#table .d").forEach(x => x.hidden = !d);
+  // Time never costs more than 200 and a failed run costs 250, so the score gives the number of runs.
+  $("rows").innerHTML = rows.map(r => `<tr class="${r.me ? "me" : ""}"><td>${+r.rank}</td><td>${esc(r.name)}</td>${d ? `<td>${Math.floor((1000 - r.score) / 250) + 1}</td><td>${mmss(+r.secs)}</td>` : ""}<td>${+r.score}</td></tr>`).join("");
+  $("table").hidden = !rows.length; $("none").hidden = rows.length > 0; $("none").textContent = failed ? "Couldn't load this. Try again in a minute." : "Nobody's on here yet."; $("bNote").innerHTML = esc(note) + (me.name ? `${note ? "<br>" : ""}You're playing as ${esc(me.name)}. <button class="txt" id="rename" style="text-decoration:underline;text-underline-offset:4px">Change</button>` : "");
+  if ($("rename")) $("rename").onclick = () => {
+    $("bNote").innerHTML = `<form id="ren" class="row" style="margin:0;display:flex;gap:10px"><input id="newName" maxlength="20" aria-label="New name" style="align-self:stretch;border:1px solid var(--dim);border-radius:6px;background:var(--bg);padding:0 12px"><button class="go">Save</button></form>`; $("newName").value = me.name; $("newName").focus();
+    $("ren").onsubmit = async e => { e.preventDefault(); const v = $("newName").value.trim().slice(0, 20); if (!v) return; try { me.name = (await call("scores", { name: v })).name; save(); } catch (e) { return $("bNote").textContent = oops(e); } board(); };
+  };
+}
+
+// ---- past bugs ----
+async function archive() {
+  let r; try { r = await call("puzzle?list=1"); } catch (e) { return $("list").innerHTML = `<p class="none dim">${oops(e)}</p>`; }
+  $("aNote").textContent = local ? "You're on localhost, so every problem is open. Players only see past ones." : "For practice. These don't count towards the leaderboard or your streak.";
+  $("list").innerHTML = r.list.map(({ n, title, kind }) => {
+    const g = me.games[id(n, me.lang)] || Object.keys(RC.LANGS).map(l => me.games[id(n, l)]).find(Boolean);
+    return `<button data-n="${+n}"><span class="dim">${+n}</span><span><b>${esc(title)}</b> <span class="dim sm">${esc(kind)}</span></span><span class="sm ${g?.won ? "ok" : "dim"}">${g?.done ? (g.won ? "Fixed" : "Not solved") : g ? "Started" : ""}</span></button>`;
+  }).join("") || `<p class="none dim">Nothing yet. Come back tomorrow.</p>`;
+}
+$("list").onclick = e => { const b = e.target.closest("button"); if (b) { day = +b.dataset.n; location.hash = "bug-" + day; } };
+
+// ---- moving around ----
+function header() { const k = streak().cur; $("streak").innerHTML = k ? `${k} day<span class="wide"> streak</span>` : ""; $("streak").setAttribute("aria-label", k ? k + " day streak" : ""); }
+function show() {
+  const h = location.hash.slice(1), v = h === "board" || h === "archive" ? h : "play", m = h.match(/^bug-(\d+)$/);
+  clearInterval(tick); ["play", "board", "archive"].forEach(x => $(x).hidden = x !== v);
+  document.querySelectorAll("header a").forEach(a => a.hash === "#" + h ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  header();
+  if (v === "play") { day = m && +m[1] >= 1 ? +m[1] : now(); play(); } else ({ board, archive })[v]();
+  scrollTo(0, 0);
+}
+addEventListener("hashchange", show);
+save(); navigator.storage?.persist?.().catch(() => {});
+let seenDay = now(); setInterval(() => { if (now() !== seenDay && (!cur || cur.done)) { seenDay = now(); show(); } }, 30000);
+show();
+}

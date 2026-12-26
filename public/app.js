@@ -137,12 +137,12 @@ function put(files, lang) {
 async function play() {
   const n = day, brief = briefs[n]; clearInterval(tick); editors = [];
   if (!brief) {
-    cur = null; $("code").innerHTML = ""; $("play").classList.add("solo"); $("done").hidden = $("gate").hidden = true; $("report").hidden = false; $("report").classList.add("wait"); ["when", "title", "about", "alert", "want", "from", "log", "tips"].forEach(x => $(x).textContent = "");
+    cur = null; $("code").innerHTML = ""; $("play").classList.add("solo"); $("done").hidden = $("gate").hidden = $("how").hidden = $("intro").hidden = true; $("report").hidden = false; $("report").classList.add("wait"); ["when", "title", "about", "alert", "want", "from", "log", "tips"].forEach(x => $(x).textContent = "");
     try { briefs[n] = await call("puzzle?day=" + n); } catch (e) { if (day !== n) return; $("title").textContent = e.code === 404 ? "Not out yet" : "Can't load this"; $("about").textContent = e.code === 404 ? "Come back on the day." : "Check your connection and reload."; return; }
     if (day === n && !$("play").hidden) play(); return;
   }
   const p = brief, g = cur = me.games[id(n, me.lang)] || null, done = !!g?.done, ranked = g ? g.ranked : !tried(n);
-  $("play").classList.toggle("solo", !g || done); $("report").hidden = done; $("gate").hidden = !!g;
+  $("play").classList.toggle("solo", !g || done); $("report").hidden = done; $("gate").hidden = $("how").hidden = !!g; $("intro").hidden = !!g || !fresh;
   $("when").textContent = `No. ${n}, ${nice(n, { weekday: "long", day: "numeric", month: "long" })}${ranked ? "" : ". Practice"}`;
   $("title").textContent = p.title; $("report").classList.remove("wait"); $("about").textContent = p.about; $("alert").textContent = p.alert; $("want").innerHTML = p.want.map(x => `<li>${esc(x)}</li>`).join(""); const [who, job] = p.from.split(", "); $("from").textContent = `Reported by ${who} (${job}) at ${p.company}, ${/^[aeiou]/.test(p.kind) ? "an" : "a"} ${p.kind}.`; $("log").textContent = p.log;
   if (!g) menu("gLang", me.lang, swap); else if (!done) menu("eLang", g.lang, swap, () => g.runs.length ? "locked" : "");
@@ -150,6 +150,8 @@ async function play() {
   if (g && !done) { put(g.files || g.given, g.lang); tick = setInterval(clock, 250); } else $("code").innerHTML = "";
   clock(); marks(); finishPanel(p);
 }
+// People who have never played get a line on what this is, with the rules already open.
+const fresh = !Object.keys(me.games).length; $("how").open = fresh;
 $("gate").onsubmit = async e => {
   e.preventDefault(); if (busy) return; const n = day, lang = me.lang; busy = true;
   try { const r = await move("start", { n, lang }); for (const [x, o] of Object.entries(me.games)) if (o.n === n && o.lang !== lang && !o.done) delete me.games[x]; sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }

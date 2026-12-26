@@ -8,7 +8,8 @@ async function find(k) { const [r] = await send(["HMGET", k, ...FIELDS]); if (!r
 const used = g => g.done ? g.secs : Math.min(RC.LIMIT, Math.max(0, (Date.now() - g.start - g.wait) / 1000));
 // "x" is put in front so the database never reads the list of runs as a number and drops its zeros.
 const store = (k, g) => [["HSET", k, "start", g.start, "wait", g.wait, "runs", "x" + g.runs, "done", +g.done, "won", +g.won, "secs", g.secs, "ranked", +g.ranked, "live", +g.live], ["EXPIRE", k, KEEP]];
-// ranked: this player's first try at this bug, so it goes on the bug's leaderboard. live: they also played it on its own
+// ranked: the first game this player finishes for this bug, so a win goes on the bug's leaderboard. After that they've
+// seen the answer, so later games never change their place. live: they also played it on its own
 // day, so it counts for the week and their streak too.
 function place(day, lang, pid, g) {
   const pts = RC.score(g.runs.length, g.secs), week = "board:week:" + RC.weekOf(day), daily = "board:day:" + day;
@@ -37,13 +38,20 @@ async function finish(day, lang, pid, g, won) {
   await send(...cmds);
 }
 
+// For a later game: how the one that counts went. The page uses it to offer a place, or to say why there isn't one.
+async function first(day, pid, g) {
+  if (!g.done || g.ranked) return {};
+  const [lang] = await send(["GET", `played:${day}:${pid}`]), f = lang && await find(key(day, lang, pid));
+  return { first: f?.done && f.won ? { won: true, lang, secs: f.secs, score: RC.score(f.runs.length, f.secs) } : { won: false } };
+}
+
 module.exports = api(async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "method" });
   const b = req.body && typeof req.body === "object" ? req.body : {}, { action, pid, day, lang } = b, no = (c, error) => res.status(c).json({ error });
   if (!okPlayer(pid) || !okDay(day) || typeof lang !== "string" || !Object.hasOwn(RC.LANGS, lang) || !["start", "run", "quit", "again"].includes(action)) return no(400, "bad request");
   // Whole lecture rooms share one address, so the limit for an address is much higher than for a player.
   if (await tooMany("ip", address(req), +process.env.RUNS_A_MINUTE || 200) || await tooMany(action === "run" ? "run" : "other", pid, action === "run" ? +process.env.RUNS_A_MINUTE || 10 : +process.env.RUNS_A_MINUTE || 30)) return no(429, "slow down");
-  const id = RC.idFor(day), k = key(day, lang, pid), lock = "lock:" + k;
+  const id = RC.idFor(day), k = key(day, lang, pid), lock = `lock:${day}:${pid}`, reply = async (g, more) => res.status(200).json({ ...more, game: { ...view(id, lang, g), ...await first(day, pid, g) } });
   const [mine] = await send(["SET", lock, 1, "NX", "EX", 70]);
   if (!mine) return no(409, "busy");
   try {
@@ -51,9 +59,9 @@ module.exports = api(async (req, res) => {
     if (action === "again") { if (!local) return no(403, "not here"); const [first] = await send(["GET", `played:${day}:${pid}`]); if (first === lang) await send(["DEL", `played:${day}:${pid}`], ["ZREM", `board:day:${day}:${lang}`, pid], ["ZREM", `board:day:${day}:all`, pid]); await send(["DEL", k]); return res.status(200).json({ ok: true }); }
     if (action === "start") {
       if (!g) {
-        // Changing language before the first run keeps the same clock and the same place in the day.
-        const from = typeof b.from === "string" && Object.hasOwn(RC.LANGS, b.from) && b.from !== lang ? key(day, b.from, pid) : null, old = from && await find(from);
-        if (old && !old.done && !old.runs) { g = old; await send(["DEL", from]); if (g.ranked) await send(["SET", `played:${day}:${pid}`, lang, "EX", KEEP]); }
+        // Each player gets one clock and one set of runs for a bug, so changing language takes the unfinished game along.
+        const [now] = await send(["GET", `played:${day}:${pid}`]), was = [now, b.from].find(l => typeof l === "string" && Object.hasOwn(RC.LANGS, l) && l !== lang), old = was && await find(key(day, was, pid));
+        if (old && !old.done && (old.ranked || !old.runs)) { g = old; await send(["DEL", key(day, was, pid)]); if (g.ranked) await send(["SET", `played:${day}:${pid}`, lang, "EX", KEEP]); }
         else { g = { start: Date.now(), wait: 0, runs: "", done: false, won: false, secs: 0, ranked: false, live: false };
           if (day > OLD || !(await others(day, lang, pid)).length) g.ranked = !!(await send(["SET", `played:${day}:${pid}`, lang, "NX", "EX", KEEP]))[0];
           g.live = g.ranked && day === RC.dayNumber();
@@ -62,22 +70,22 @@ module.exports = api(async (req, res) => {
       } else if (day <= OLD && g.won && !g.ranked && !(await others(day, lang, pid)).some(o => o.start < g.start) && (await send(["SET", `played:${day}:${pid}`, lang, "NX", "EX", KEEP]))[0]) {
         g.ranked = true; await send(...store(k, g), ...place(day, lang, pid, g));
       }
-      return res.status(200).json({ game: view(id, lang, g), files: given(id, lang) });
+      return reply(g, { files: given(id, lang) });
     }
     if (!g) return no(404, "not started");
-    if (g.done) return res.status(200).json({ game: view(id, lang, g) });
-    if (action === "quit") { await finish(day, lang, pid, g, false); return res.status(200).json({ game: view(id, lang, g) }); }
+    if (g.done) return reply(g);
+    if (action === "quit") { await finish(day, lang, pid, g, false); return reply(g); }
 
     const base = given(id, lang), files = b.files;
     if (!Array.isArray(files) || files.length !== base.length || files.some(f => typeof f?.text !== "string" || f.text.length > 12000)) return no(400, "bad files");
-    if ((Date.now() - g.start - g.wait) / 1000 > RC.LIMIT + 3) { await finish(day, lang, pid, g, false); return res.status(200).json({ game: view(id, lang, g) }); }
+    if ((Date.now() - g.start - g.wait) / 1000 > RC.LIMIT + 3) { await finish(day, lang, pid, g, false); return reply(g); }
     const t = Date.now(), r = await judge(id, lang, files.map((f, i) => ({ name: base[i].name, text: f.text.replace(/\r/g, "").replace(/\t/g, "    ") })));
     if (!r.slow) g.wait += Date.now() - t; // waiting for a compiler isn't the player's time
-    if (r.down || r.syntax) { await send(...store(k, g)); return res.status(200).json({ ...(r.down ? { down: true } : { syntax: r.syntax }), game: view(id, lang, g) }); }
+    if (r.down || r.syntax) { await send(...store(k, g)); return reply(g, r.down ? { down: true } : { syntax: r.syntax }); }
     const ok = !r.slow && r.pass.every(Boolean);
     if (!g.runs && !ok && g.live) { const miss = CHECKS[id].names.map((_, i) => i).filter(i => !r.pass[i]); await send(...miss.map(i => ["HINCRBY", `stats:${day}:${lang}`, "first_run_missed_check_" + (i + 1), 1])); }
     g.runs += ok ? "1" : "0";
     if (ok || g.runs.length >= RC.MAX_GUESSES) await finish(day, lang, pid, g, ok); else await send(...store(k, g));
-    res.status(200).json({ last: { pass: r.pass, error: r.error || "", slow: !!r.slow }, game: view(id, lang, g) });
+    await reply(g, { last: { pass: r.pass, error: r.error || "", slow: !!r.slow } });
   } finally { await send(["DEL", lock]).catch(() => {}); }
 });

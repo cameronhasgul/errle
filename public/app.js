@@ -117,7 +117,7 @@ async function play() {
 }
 $("gate").onsubmit = async e => {
   e.preventDefault(); if (busy) return; const n = day, lang = me.lang; busy = true;
-  try { const r = await move("start", { n, lang }); sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }
+  try { const r = await move("start", { n, lang }); for (const [x, o] of Object.entries(me.games)) if (o.n === n && o.lang !== lang && !o.done) delete me.games[x]; sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }
   catch (e) { busy = false; return $("gateNote").textContent = oops(e); }
   busy = false; if (day !== n) return; header(); play(); scrollTo(0, 0); if (matchMedia("(min-width:821px)").matches) editors[0]?.focus?.();
 };
@@ -172,21 +172,22 @@ async function stop() {
 function over() { header(); play(); $("play").scrollTop = 0; scrollTo(0, 0); $("done").querySelector("h1")?.focus({ preventScroll: true }); }
 function finishPanel(p) {
   const g = cur; $("done").hidden = !g?.done; if (!g?.done) return;
-  const k = streak(), n = now();
+  // The first solve is the one that counts, so solving it again in another language still leads to the leaderboard.
+  const k = streak(), n = now(), counts = !g.won ? null : g.ranked ? g : g.first?.won ? g.first : null, join = counts && !me.name, time = counts && counts !== g ? `your first time, ${mmss(counts.secs)} in ${RC.LANGS[counts.lang]}` : "";
   const diff = (g.fixes || []).map(f => { const pad = Math.min(...[...f.was, ...f.is].filter(x => x.trim()).map(x => x.search(/\S/)));
     return `<div class="diff"><div class="f">${esc(f.file)}, line ${+f.line}</div>${f.was.map(x => `<div class="x">- ${esc(x.slice(pad))}</div>`).join("")}${f.is.map(x => `<div class="z">+ ${esc(x.slice(pad))}</div>`).join("")}</div>`; }).join("");
   $("done").innerHTML = `<p class="dim">No. ${g.n}, ${esc(p.title)}</p><h1 tabindex="-1">${g.won ? "Fixed. " + g.score + " points" : g.secs >= RC.LIMIT ? "Out of time" : "Not fixed"}</h1>
-    ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}${g.ranked ? "" : ". Only your first try at a bug goes on the leaderboard"}.</p>` : ""}
-    ${g.ranked && g.won && !me.name ? `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : g.ranked && g.won ? `<p>You're on the leaderboard as ${esc(me.name)}.</p>` : ""}
+    ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}.</p>` : ""}
+    ${join ? (time ? `<p>The leaderboard uses ${time}.</p>` : "") + `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : counts ? `<p>You're on the leaderboard as ${esc(me.name)}${time ? ", with " + time : ""}.</p>` : g.won && g.first ? `<p>You'd already seen the answer to this one, so it can't go on the leaderboard. The next one can.</p>` : ""}
     ${g.answer ? `<p class="why">${esc(g.answer)}</p>` : ""}${diff}
-    <div class="row"><button class="${g.ranked && g.won && !me.name ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
+    <div class="row"><button class="${join ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
     <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
     <ol class="days">${Array.from({ length: 7 }, (_, i) => n - 6 + i).map(d => `<li class="${k.on.has(d) ? "on" : ""} ${d === n ? "now" : ""}" aria-label="${nice(d, { weekday: "long" })}, ${k.on.has(d) ? "played" : "not played"}"><i></i>${"SMTWTFS"[RC.dateOf(d).getUTCDay()]}</li>`).join("")}</ol>
     <p class="dim" style="margin-top:10px">${k.cur ? k.cur + " day streak" + (k.best > k.cur ? ", best " + k.best : "") + ". " : ""}Next bug in ${untilNext()}.</p>
     <details id="mine"><summary>Your code and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
   menu("oLang", g.lang, l => { me.lang = l; save(); play(); scrollTo(0, 0); }, l => me.games[id(g.n, l)]?.done ? "done" : "");
-  // Solved before past bugs could be ranked: ask the server for a place.
-  if (g.won && !g.ranked && !g.asked && g.n <= 5) move("start", g).then(r => { g.asked = true; if (r.game.ranked) { sync(g, r.game); if (cur === g) finishPanel(p); } else save(); }).catch(() => {});
+  // Finished before the server sent this, so ask for it once.
+  if (g.won && !g.ranked && !g.first && !g.asked) move("start", g).then(r => { g.asked = true; sync(g, r.game); if (cur === g) finishPanel(p); }).catch(() => {});
   const toBoard = () => location.hash = g.n === now() ? "board" : "board-" + g.n;
   if ($("nameForm")) $("nameForm").onsubmit = async e => {
     e.preventDefault(); const v = $("nick").value.trim().slice(0, 20); if (!v) return $("note").textContent = "Type a name first.";
@@ -224,7 +225,7 @@ async function board() {
 // ---- past bugs ----
 async function archive() {
   let r; try { r = await call("puzzle?list=1"); } catch (e) { return $("list").innerHTML = `<p class="none dim">${oops(e)}</p>`; }
-  $("aNote").textContent = local ? "You're on localhost, so every problem is open. Players only see past ones." : "Your first try at each one goes on its leaderboard. Only today's bug counts towards your streak and the week.";
+  $("aNote").textContent = local ? "You're on localhost, so every problem is open. Players only see past ones." : "Solve one to join its leaderboard. Only today's bug counts towards your streak and the week.";
   $("list").innerHTML = r.list.map(({ n, title, kind }) => {
     const g = me.games[id(n, me.lang)] || Object.keys(RC.LANGS).map(l => me.games[id(n, l)]).find(Boolean);
     return `<button data-n="${+n}"><span class="dim">${+n}</span><span><b>${esc(title)}</b> <span class="dim sm">${esc(kind)}</span></span><span class="sm ${g?.won ? "ok" : "dim"}">${g?.done ? (g.won ? "Fixed" : "Not solved") : g ? "Started" : ""}</span></button>`;

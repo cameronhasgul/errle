@@ -213,7 +213,7 @@ function finishPanel(p) {
     return `<div class="diff"><div class="f">${esc(f.file)}, line ${+f.line}</div>${f.was.map(x => `<div class="x">- ${esc(x.slice(pad))}</div>`).join("")}${f.is.map(x => `<div class="z">+ ${esc(x.slice(pad))}</div>`).join("")}</div>`; }).join("");
   $("done").innerHTML = `<p class="dim">No. ${g.n}, ${esc(p.title)}</p><h1 tabindex="-1">${g.won ? "Fixed. " + g.score + " points" : g.secs >= RC.LIMIT ? "Out of time" : "Not fixed"}</h1>
     ${g.won ? `<p>${plural(g.runs.length, "run")}, ${mmss(g.secs)}, ${RC.LANGS[g.lang]}.</p>` : ""}
-    ${join ? (time ? `<p>The leaderboard uses ${time}.</p>` : "") + `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : counts ? `<p>You're on the leaderboard as ${esc(me.name)}${time ? ", with " + time : ""}.</p>` : g.won && g.first ? `<p>You'd already seen the answer to this one, so it can't go on the leaderboard. The next one can.</p>` : ""}
+    ${join ? (time ? `<p>The leaderboard uses ${time}.</p>` : "") + `<form id="nameForm"><input id="nick" maxlength="20" autocomplete="nickname" aria-label="Your name" placeholder="Your name"><button class="go">Join the leaderboard</button></form>` : counts ? `<p>You're on the leaderboard as ${esc(me.name)}${time ? ", with " + time : ""}.</p>${me.uni || me.skipped ? "" : `<form id="uniForm"></form>`}` : g.won && g.first ? `<p>You'd already seen the answer to this one, so it can't go on the leaderboard. The next one can.</p>` : ""}
     ${g.answer ? `<p class="why">${esc(g.answer)}</p>` : ""}${diff}
     <div class="row"><button class="${join ? "txt first" : "go"}" id="share">Copy result</button><button class="txt" id="toBoard">Leaderboard</button>${local ? `<button class="txt" id="again">Play again</button>` : ""}<span class="dim" id="note" role="status"></span></div>
     <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
@@ -224,15 +224,19 @@ function finishPanel(p) {
   // Finished before the server sent this, so ask for it once.
   if (g.won && !g.ranked && !g.first && !g.checked) move("start", g).then(r => { g.checked = true; sync(g, r.game); if (cur === g) finishPanel(p); }).catch(() => {});
   const toBoard = () => location.hash = g.n === now() ? "board" : "board-" + g.n;
+  // Also shown to anyone on the board who joined before there were universities, until they pick one or skip.
+  const askUni = () => {
+    let pick = ""; $("uniForm").innerHTML = `<p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="uUni"></div><button class="txt" id="uniGo">Skip</button>`;
+    uniMenu("uUni", "", i => { pick = i; $("uniGo").textContent = i ? "Done" : "Skip"; $("uniGo").className = i ? "go" : "txt"; if (i) $("uniGo").focus(); });
+    $("uniForm").onsubmit = async e => { e.preventDefault(); if (pick) try { await saveMe({ uni: pick }); } catch (e) { return $("note").textContent = oops(e); } else { me.skipped = true; save(); } toBoard(); };
+  };
+  if ($("uniForm")) askUni();
   if ($("nameForm")) $("nameForm").onsubmit = async e => {
     e.preventDefault(); const v = $("nick").value.trim().slice(0, 20); if (!v) return $("note").textContent = "Type a name first.";
     try { await saveMe({ name: v }); } catch (e) { return $("note").textContent = oops(e); }
     if (cur !== g || !$("nameForm")) return;
     // They're on the board now. The university is a second, optional step.
-    const f = $("nameForm"); let pick = ""; $("note").textContent = "";
-    f.outerHTML = `<form id="uniForm"><p>University? <span class="dim">(optional)</span></p><div class="menu uni" id="uUni"></div><button class="txt" id="uniGo">Skip</button></form>`;
-    uniMenu("uUni", "", i => { pick = i; $("uniGo").textContent = i ? "Done" : "Skip"; $("uniGo").className = i ? "go" : "txt"; if (i) $("uniGo").focus(); }); $("uUniB").focus();
-    $("uniForm").onsubmit = async e => { e.preventDefault(); if (pick) try { await saveMe({ uni: pick }); } catch (e) { return $("note").textContent = oops(e); } toBoard(); };
+    $("note").textContent = ""; $("nameForm").outerHTML = `<form id="uniForm"></form>`; askUni(); $("uUniB").focus();
   };
   if (local) $("again").onclick = async () => { try { await move("again", g); } catch (e) { return $("note").textContent = oops(e); } delete me.games[id(g.n, g.lang)]; save(); header(); play(); scrollTo(0, 0); };
   $("toBoard").onclick = toBoard;

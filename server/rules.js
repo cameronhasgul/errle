@@ -10,4 +10,6 @@ const api = go => async (req, res) => {
 };
 // The board for all languages together is made from the six separate ones.
 const everyone = board => [["ZUNIONSTORE", board + ":all", 6, ...Object.keys(RC.LANGS).map(l => `${board}:${l}`)], ["EXPIRE", board + ":all", 60 * 60 * 24 * 60]];
-module.exports = { local, okPlayer, okDay, everyone, api };
+// The part of a problem that only shows once the clock is running.
+const report = ({ about, alert, want, log }) => ({ about, alert, want, log });
+module.exports = { report, local, okPlayer, okDay, everyone, api };

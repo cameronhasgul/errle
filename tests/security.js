@@ -11,12 +11,14 @@ dev.stdout.once("data", async () => { try {
   for (const f of ["", ...fs.readdirSync(path.join(__dirname, "../public")), "vendor/codemirror.js"].filter(f => f !== "vendor")) { const r = await get(f); is("nothing given away in /" + f, r.s === 200 && !RC.PUZZLES.some(p => leaks(r.t, p).length || r.t.includes(p.title)), r.s); }
   for (const f of ["server/puzzles.js", "server/checks.js", "../server/puzzles.js", "..%2fserver%2fpuzzles.js", "%2e%2e/server/puzzles.js", "vendor/..%2f..%2fserver/puzzles.js", "puzzles.js", "checks.js", ".local-scores.json", "dev.js", "api/play.js", "tests/problems.js", "public/../server/puzzles.js"]) is("can't fetch " + f, await new Promise(ok => http.get({ host: "127.0.0.1", port: PORT, path: "/" + f }, r => { r.resume(); ok(r.statusCode === 404); })));
   is("database isn't open", (await fetch(U + "local-db/pipeline", { method: "POST", body: "[]" })).status === 401);
-  const b = await get("api/puzzle"); is("before starting: no hints, answer or code", !leaks(b.t, P).length && !b.t.includes(RC.load(id, "java").files[0].lines[0]), leaks(b.t, P));
+  const b = await get("api/puzzle"); const early = [P.about, P.alert, P.log, ...P.want]; is("before starting: no report", !early.some(x => b.t.includes(JSON.stringify(x).slice(1, -1))) && !["about", "alert", "want", "log"].some(k => k in JSON.parse(b.t)));
+  is("before starting: no hints, answer or code", !leaks(b.t, P).length && !b.t.includes(RC.load(id, "java").files[0].lines[0]), leaks(b.t, P));
   is("tomorrow is refused", (await get("api/puzzle?day=" + (today + 1))).s === 404 && (await play({ action: "start", pid: pid(), day: today + 1, lang: "go" })).s === 400);
   is("the list has no future titles", JSON.parse((await get("api/puzzle?list=1")).t).list.every(x => x.n < today));
   const a = pid(), g = { pid: a, day: today, lang: "javascript" };
   is("can't run before starting", (await play({ ...g, action: "run", files: files("javascript", true) })).s === 404);
   let r = await play({ ...g, action: "start" }); is("after starting: code, but no hints or answer", r.s === 200 && r.j.files.length > 0 && r.j.game.ranked && !leaks(r.t, P).length && !/@[@~=]"/.test(r.t), leaks(r.t, P));
+  const see = who => fetch(U + "api/puzzle", { headers: { "x-player": who } }).then(r => r.json()); is("after starting: the report, but not for anyone else", r.j.report.about === P.about && (await see(a)).log === P.log && !("about" in await see(pid())) && !("about" in await see("*")));
   r = await play({ ...g, action: "run", files: files("javascript"), won: true, runs: 1, secs: 0, score: 9999 }); is("claiming a win does nothing; one hint after one failed run", !r.j.game.won && r.j.game.clues.length === 1 && !r.j.game.answer && !r.t.includes(P.clues[1]));
   r = await play({ ...g, action: "start" }); is("starting again doesn't reset the clock or runs", r.j.game.runs.length === 1);
   is("replays are refused", (await play({ ...g, action: "again" })).s === 403);

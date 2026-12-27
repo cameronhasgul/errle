@@ -1,5 +1,6 @@
-// What anyone can see about a problem before starting it: no code, no hints, no answer. Future ones are refused.
-const RC = require("../server/puzzles.js"), { local, okDay, api } = require("../server/rules.js");
+// What anyone can see about a problem before starting it: its title and who reported it. The report itself only goes to
+// players who have pressed Start, so nobody can work on it before their clock is running. Future ones are refused.
+const RC = require("../server/puzzles.js"), { send } = require("../server/redis.js"), { local, okDay, okPlayer, report, api } = require("../server/rules.js");
 module.exports = api(async (req, res) => {
   if (req.method !== "GET") return res.status(405).json({ error: "method" });
   const now = RC.dayNumber();
@@ -10,6 +11,7 @@ module.exports = api(async (req, res) => {
   }
   const n = req.query.day ? Number(req.query.day) : now;
   if (!okDay(n)) return res.status(404).json({ error: "no such day" });
-  const { title, about, alert, want, from, company, kind, log, bugs = 1 } = RC.puzzle(RC.idFor(n));
-  res.status(200).json({ now, local, n, title, about, alert, want, from, company, kind, log, bugs });
+  const p = RC.puzzle(RC.idFor(n)), { title, from, company, kind, bugs = 1 } = p, pid = String(req.headers["x-player"] || "");
+  const started = okPlayer(pid) && (await send(["EXISTS", ...Object.keys(RC.LANGS).map(l => `game:${n}:${l}:${pid}`)]))[0] > 0;
+  res.status(200).json({ now, local, n, title, from, company, kind, bugs, ...(started && report(p)) });
 });

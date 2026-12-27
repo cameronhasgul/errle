@@ -19,7 +19,7 @@ save();
 
 
 let period = "today", day = 0, cur = null, tick = 0, editors = [], busy = false, local = false, ahead = 0;
-const briefs = {}; // what each problem says before you start it
+const briefs = {}; // what the page knows about each problem. The report is only sent after you press Start.
 const id = (n, l) => n + "-" + l, now = () => RC.dayNumber() + ahead; // `ahead` corrects a wrong clock on this device
 const tried = n => Object.values(me.games).some(g => g.n === n && (g.ranked || g.done)); // only a first try goes on the leaderboard
 
@@ -137,14 +137,14 @@ function put(files, lang) {
 async function play() {
   const n = day, brief = briefs[n]; clearInterval(tick); editors = [];
   if (!brief) {
-    cur = null; $("code").innerHTML = ""; $("play").classList.add("solo"); $("done").hidden = $("gate").hidden = $("how").hidden = $("intro").hidden = true; $("report").hidden = false; $("report").classList.add("wait"); ["when", "title", "about", "alert", "want", "from", "log", "tips"].forEach(x => $(x).textContent = "");
+    cur = null; $("code").innerHTML = ""; $("play").classList.add("solo"); $("done").hidden = $("gate").hidden = $("how").hidden = $("intro").hidden = true; $("report").hidden = false; $("report").classList.add("wait"); $("case").hidden = false; ["when", "title", "about", "alert", "want", "from", "log", "tips"].forEach(x => $(x).textContent = "");
     try { briefs[n] = await call("puzzle?day=" + n); } catch (e) { if (day !== n) return; $("title").textContent = e.code === 404 ? "Not out yet" : "Can't load this"; $("about").textContent = e.code === 404 ? "Come back on the day." : "Check your connection and reload."; return; }
     if (day === n && !$("play").hidden) play(); return;
   }
   const p = brief, g = cur = me.games[id(n, me.lang)] || null, done = !!g?.done, ranked = g ? g.ranked : !tried(n);
   $("play").classList.toggle("solo", !g || done); $("report").hidden = done; $("gate").hidden = $("how").hidden = !!g; $("intro").hidden = !!g || !fresh;
   $("when").textContent = `No. ${n}, ${nice(n, { weekday: "long", day: "numeric", month: "long" })}${ranked ? "" : ". Practice"}`;
-  $("title").textContent = p.title; $("report").classList.remove("wait"); $("about").textContent = p.about; $("alert").textContent = p.alert; $("want").innerHTML = p.want.map(x => `<li>${esc(x)}</li>`).join(""); const [who, job] = p.from.split(", "); $("from").textContent = `Reported by ${who} (${job}) at ${p.company}, ${/^[aeiou]/.test(p.kind) ? "an" : "a"} ${p.kind}.`; $("log").textContent = p.log;
+  $("title").textContent = p.title; $("report").classList.remove("wait"); $("case").hidden = !g || !p.about; $("about").textContent = p.about || ""; $("alert").textContent = p.alert || ""; $("want").innerHTML = (p.want || []).map(x => `<li>${esc(x)}</li>`).join(""); const [who, job] = p.from.split(", "); $("from").textContent = `Reported by ${who} (${job}) at ${p.company}, ${/^[aeiou]/.test(p.kind) ? "an" : "a"} ${p.kind}.`; $("log").textContent = p.log || "";
   if (!g) menu("gLang", me.lang, swap); else if (!done) menu("eLang", g.lang, swap, () => g.runs.length ? "locked" : "");
   $("gateNote").textContent = `There ${p.bugs > 1 ? `are ${p.bugs} bugs` : "is 1 bug"} to find and fix. You get ${RC.LIMIT / 60} minutes and 4 runs.${me.lang === "javascript" ? "" : ` Your ${RC.LANGS[me.lang]} is sent to godbolt.org to run.`}`;
   if (g && !done) { put(g.files || g.given, g.lang); tick = setInterval(clock, 250); } else $("code").innerHTML = "";
@@ -154,7 +154,7 @@ async function play() {
 const fresh = !Object.keys(me.games).length; $("how").open = fresh;
 $("gate").onsubmit = async e => {
   e.preventDefault(); if (busy) return; const n = day, lang = me.lang; busy = true;
-  try { const r = await move("start", { n, lang }); for (const [x, o] of Object.entries(me.games)) if (o.n === n && o.lang !== lang && !o.done) delete me.games[x]; sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }
+  try { const r = await move("start", { n, lang }); Object.assign(briefs[n], r.report); for (const [x, o] of Object.entries(me.games)) if (o.n === n && o.lang !== lang && !o.done) delete me.games[x]; sync(me.games[id(n, lang)] ||= { n, lang, given: r.files }, r.game); }
   catch (e) { busy = false; return $("gateNote").textContent = oops(e); }
   busy = false; if (day !== n) return; header(); play(); scrollTo(0, 0); if (matchMedia("(min-width:821px)").matches) editors[0]?.focus?.();
 };
@@ -221,7 +221,7 @@ function finishPanel(p) {
     <div class="again"><span>Try it in another language</span><div class="menu" id="oLang"></div></div>
     <ol class="days">${Array.from({ length: 7 }, (_, i) => n - 6 + i).map(d => `<li class="${k.on.has(d) ? "on" : ""} ${d === n ? "now" : ""}" aria-label="${nice(d, { weekday: "long" })}, ${k.on.has(d) ? "played" : "not played"}"><i></i>${"SMTWTFS"[RC.dateOf(d).getUTCDay()]}</li>`).join("")}</ol>
     <p class="dim" style="margin-top:10px">${k.cur ? k.cur + " day streak" + (k.best > k.cur ? ", best " + k.best : "") + ". " : ""}Next bug in ${untilNext()}.</p>
-    <details id="mine"><summary>Your code and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
+    <details id="mine"><summary>Your code${p.about ? ` and the original report</summary><p>${esc(p.about)}</p><p style="margin-top:10px">${esc(p.alert)}</p>` : "</summary>"}${(g.files || g.given || []).map(f => `<div class="name2">${esc(f.name)}</div><pre>${esc(f.text)}</pre>`).join("")}</details>`;
   menu("oLang", g.lang, l => { me.lang = l; save(); play(); scrollTo(0, 0); }, l => me.games[id(g.n, l)]?.done ? "done" : "");
   // Finished before the server sent this, so ask for it once.
   if (g.won && !g.ranked && !g.first && !g.checked) move("start", g).then(r => { g.checked = true; sync(g, r.game); if (cur === g) finishPanel(p); }).catch(() => {});

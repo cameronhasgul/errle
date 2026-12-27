@@ -1,6 +1,6 @@
 // The game itself. The server keeps the clock, counts the runs, judges the code and writes the score, so a browser
 // can't make up a result. Hints come after failed runs, and the answer only once the game is over.
-const RC = require("../server/puzzles.js"), { CHECKS } = require("../server/checks.js"), judge = require("../server/judge.js"), { send, tooMany, address } = require("../server/redis.js"), { local, okPlayer, okDay, everyone, api } = require("../server/rules.js");
+const RC = require("../server/puzzles.js"), { CHECKS } = require("../server/checks.js"), judge = require("../server/judge.js"), { send, tooMany, address } = require("../server/redis.js"), { local, okPlayer, okDay, everyone, report, api } = require("../server/rules.js");
 const KEEP = 60 * 60 * 24 * 60, FIELDS = ["start", "wait", "runs", "done", "won", "secs", "ranked", "live"]; // 60 days
 
 const key = (day, lang, pid) => `game:${day}:${lang}:${pid}`;
@@ -78,7 +78,7 @@ module.exports = api(async (req, res) => {
         const e = [{ lang, g }, ...await others(day, lang, pid)].sort((a, b) => a.g.start - b.g.start)[0];
         if (!prev?.done && e.g.won) { e.g.ranked = true; await send(["SET", `played:${day}:${pid}`, e.lang, "EX", KEEP], ...(had && had !== e.lang ? [["DEL", key(day, had, pid)]] : []), ...store(key(day, e.lang, pid), e.g), ...place(day, e.lang, pid, e.g)); }
       }
-      return reply(g, { files: given(id, lang) });
+      return reply(g, { files: given(id, lang), report: report(RC.puzzle(id)) });
     }
     if (!g) return no(404, "not started");
     if (g.done) return reply(g);
